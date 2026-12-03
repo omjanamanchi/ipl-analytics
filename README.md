@@ -12,7 +12,7 @@ overseas fees.
 | **Course** | CS348 Information Systems, Purdue University, Fall 2026 (semester project) |
 | **Stack** | Python 3.12 · Flask 3 · PostgreSQL 16 · psycopg 3 · Jinja2 · Docker |
 | **Hosting** | Google App Engine (Standard) + Cloud SQL for PostgreSQL |
-| **Live app** | _add URL after deployment_ |
+| **Live app** | https://ipl-analytics-omj.uc.r.appspot.com/ |
 | **Design document** | [plan.md](plan.md) |
 
 ---
