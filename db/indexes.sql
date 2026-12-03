@@ -38,6 +38,12 @@ CREATE INDEX IF NOT EXISTS ix_dismissal_player_out ON dismissal (player_out_id);
 CREATE INDEX IF NOT EXISTS ix_match_season_date ON match (season_year, match_date);
 CREATE INDEX IF NOT EXISTS ix_match_venue       ON match (venue_id);
 
+-- 7. Board-member lookups by user_id.
+--    Every board() page load and my_boards() query filters board_member by user_id.
+--    Without this, Postgres scans all board_member rows (small now, but grows with users).
+--    Query: SELECT ... FROM board_member WHERE user_id = %s
+CREATE INDEX IF NOT EXISTS ix_board_member_user ON board_member (user_id);
+
 -- Considered and NOT added (talking points for the demo):
 --  * draft_pick(board_id): already covered by UNIQUE (board_id, player_id), whose index
 --    starts with board_id - used by the purse/slot check inside the "Buy" transaction.

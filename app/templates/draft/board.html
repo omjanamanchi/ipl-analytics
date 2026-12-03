@@ -63,7 +63,8 @@
 {% endif %}
 
 
-{# ── add target player ── #}
+{# ── add target player (editors and owners only) ── #}
+{% if is_editor %}
 <section class="card" style="margin:0 0 1rem">
   <h2>Add a target player</h2>
   <form method="post" action="{{ url_for('draft.add_pick') }}" id="add_form">
@@ -115,6 +116,11 @@
     </button>
   </form>
 </section>
+{% else %}
+<div class="card" style="margin:0 0 1rem;padding:.75rem 1rem;color:var(--muted);font-size:.9rem">
+  You have <strong>viewer</strong> access to this board — changes are disabled.
+</div>
+{% endif %}
 
 {# ── pick list ── #}
 <section class="card">
@@ -164,6 +170,7 @@
         <td style="color:var(--muted);font-size:.85rem">{{ pick.updated_by_name or '—' }}</td>
         <td style="color:var(--muted);font-size:.85rem">{{ pick.notes or '—' }}</td>
         <td class="pick-actions">
+          {% if is_editor %}
           <a class="btn btn-secondary btn-sm"
              href="{{ url_for('draft.edit_pick', pick_id=pick.pick_id) }}">Edit</a>
           <form method="post"
@@ -173,6 +180,7 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button class="btn btn-danger btn-sm" type="submit">Del</button>
           </form>
+          {% endif %}
         </td>
       </tr>
     {% endfor %}

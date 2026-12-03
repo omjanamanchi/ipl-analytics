@@ -117,7 +117,13 @@ def seed_reference(conn: psycopg.Connection) -> None:
     # Set password from env var, never hard-coded
     import os
     from werkzeug.security import generate_password_hash
-    demo_pw = os.environ.get("DEMO_USER_PASSWORD", "Scout_dev_2027!")
+    demo_pw = os.environ.get("DEMO_USER_PASSWORD")
+    if not demo_pw:
+        sys.exit(
+            "Error: DEMO_USER_PASSWORD is not set.\n"
+            "Add it to your .env file (e.g. DEMO_USER_PASSWORD=MySecret123) "
+            "before running the loader."
+        )
     hashed  = generate_password_hash(demo_pw)
     with conn.cursor() as cur:
         cur.execute(
@@ -408,14 +414,112 @@ def derive_after_load(conn: psycopg.Connection, board_franchise: str) -> None:
     conn.autocommit = False
 
 
+def incremental_derive(conn: psycopg.Connection) -> None:
+    """Recompute derived data after an incremental load.
+
+    - Uses upserts so existing rows are refreshed without data loss.
+    - Does NOT touch app tables (draft_board, draft_pick, board_member, app_user).
+    - Uses REFRESH MATERIALIZED VIEW CONCURRENTLY so readers are never blocked.
+    - Order matters: views must be refreshed BEFORE roles/awards are recomputed
+      because both queries read from mv_player_season_stats.
+    """
+    # Step 1: structural updates that do not read the materialized views.
+    with conn.cursor() as cur:
+        cur.execute(
+            """UPDATE season s SET start_date = x.mn, end_date = x.mx
+               FROM (SELECT season_year, MIN(match_date) mn, MAX(match_date) mx FROM match GROUP BY 1) x
+               WHERE s.season_year = x.season_year"""
+        )
+        cur.execute(
+            """UPDATE season s
+                  SET champion_id  = m.winner_id,
+                      runner_up_id = CASE WHEN m.winner_id = m.team1_id THEN m.team2_id ELSE m.team1_id END
+                 FROM match m
+                WHERE m.season_year = s.season_year AND m.stage = 'Final' AND m.winner_id IS NOT NULL"""
+        )
+        # Contracts — upsert (new seasons' data added, existing rows refreshed).
+        # App tables are NOT touched here.
+        cur.execute(
+            """INSERT INTO contract (player_id, season_year, franchise_id, acquisition)
+               SELECT DISTINCT ON (mp.player_id, m.season_year) mp.player_id, m.season_year, mp.franchise_id, 'Unknown'
+               FROM match_player mp JOIN match m USING (match_id)
+               GROUP BY mp.player_id, m.season_year, mp.franchise_id
+               ORDER BY mp.player_id, m.season_year, COUNT(*) DESC
+               ON CONFLICT (player_id, season_year) DO UPDATE
+                  SET franchise_id = EXCLUDED.franchise_id"""
+        )
+        prices = DATA_DIR / "contracts_prices.csv"
+        if prices.exists():
+            with open(prices, newline="", encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    cur.execute(
+                        """INSERT INTO contract (player_id, season_year, franchise_id, price_cr, acquisition)
+                           SELECT p.player_id, %s, f.franchise_id, %s, %s
+                             FROM player p, franchise f
+                            WHERE p.cricsheet_id = %s AND f.short_code = %s
+                           ON CONFLICT (player_id, season_year) DO UPDATE
+                              SET price_cr = EXCLUDED.price_cr, acquisition = EXCLUDED.acquisition,
+                                  franchise_id = EXCLUDED.franchise_id""",
+                        (int(r["season_year"]), r["price_cr"] or None, r["acquisition"] or "Unknown",
+                         r["cricsheet_id"], r["franchise_code"]),
+                    )
+    conn.commit()
+
+    # Step 2: refresh materialized views CONCURRENTLY so queries keep running.
+    # CONCURRENTLY requires autocommit=True (cannot run inside a transaction block).
+    print("  refreshing materialized views (CONCURRENTLY) ...")
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_player_phase_stats")
+        cur.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_player_season_stats")
+    conn.autocommit = False
+
+    # Step 3: roles and awards — both read from the freshly refreshed views.
+    with conn.cursor() as cur:
+        # Infer roles for players with no bio data (reads mv_player_season_stats)
+        cur.execute(
+            """UPDATE player p SET role_code = CASE
+                    WHEN s.stumpings > 0                                   THEN 'WK'
+                    WHEN s.balls_bowled >= 9 * s.matches AND s.balls_faced >= 8 * s.matches THEN 'AR'
+                    WHEN s.balls_bowled >= 9 * s.matches                   THEN 'BOWL'
+                    ELSE 'BAT' END
+                 FROM (SELECT player_id, SUM(matches) matches, SUM(stumpings) stumpings,
+                              SUM(legal_balls_bowled) balls_bowled, SUM(balls_faced) balls_faced
+                         FROM mv_player_season_stats GROUP BY player_id) s
+                WHERE p.player_id = s.player_id AND p.role_code IS NULL"""
+        )
+        # Awards — delete and reinsert from the refreshed view (reads mv_player_season_stats)
+        cur.execute("DELETE FROM season_award")
+        for award, expr in [
+            ("Orange Cap", "runs"),
+            ("Purple Cap", "wickets"),
+            ("Most Valuable Player", "mvp_points"),
+            ("Most Sixes", "sixes"),
+        ]:
+            cur.execute(
+                f"""INSERT INTO season_award (season_year, award_id, player_id, stat_value)
+                    SELECT DISTINCT ON (season_year) season_year,
+                           (SELECT award_id FROM award WHERE award_name = %s), player_id, {expr}
+                    FROM mv_player_season_stats
+                    ORDER BY season_year, {expr} DESC""",  # expr is from the fixed list above, not user input
+                (award,),
+            )
+    conn.commit()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data-dir", default=str(DATA_DIR / "raw" / "ipl_json"))
     ap.add_argument("--database-url", default=os.environ.get("DATABASE_URL", "postgresql://localhost/ipl"))
     ap.add_argument("--reset", action="store_true", help="drop and recreate all tables first")
+    ap.add_argument("--incremental", action="store_true",
+                    help="insert only new matches; never drop or reset; safe to run repeatedly")
     ap.add_argument("--board-franchise", default=os.environ.get("BOARD_FRANCHISE", "RCB"),
                     help="short code of the franchise the demo draft board belongs to")
     args = ap.parse_args()
+
+    if args.incremental and args.reset:
+        sys.exit("--incremental and --reset are mutually exclusive")
 
     files = match_files(Path(args.data_dir))
     t0 = time.time()
@@ -457,10 +561,16 @@ def main() -> None:
             if loaded and loaded % 200 == 0:
                 print(f"  {loaded} matches ...")
         conn.commit()
-        print(f"  loaded {loaded} matches, {balls} deliveries")
-        print("Deriving contracts, champions, roles, awards; refreshing views; indexing")
-        derive_after_load(conn, args.board_franchise)
-    print(f"Done in {time.time() - t0:.0f}s")
+        print(f"  loaded {loaded} new matches, {balls} deliveries")
+
+        if args.incremental:
+            print("Incremental derive: contracts, champions, awards; refreshing views")
+            incremental_derive(conn)
+            print(f"Done in {time.time() - t0:.0f}s  (incremental; app tables untouched)")
+        else:
+            print("Deriving contracts, champions, roles, awards; refreshing views; indexing")
+            derive_after_load(conn, args.board_franchise)
+            print(f"Done in {time.time() - t0:.0f}s")
 
 
 if __name__ == "__main__":

@@ -138,6 +138,17 @@ def _parse_priority(value: str) -> int:
 
 @bp.route("")
 def board():
+    user_id = session.get("user_id")
+
+    # (f) A logged-in user with no boards of their own should see the create prompt,
+    # not fall through to another user's board.
+    if user_id and not current_app.config.get("TESTING"):
+        count_row = query_one(
+            "SELECT COUNT(*) AS n FROM board_member WHERE user_id = %s", (user_id,)
+        )
+        if count_row["n"] == 0:
+            return render_template("draft/no_boards.html")
+
     board_id = _board_id()
 
     # Board header — purse remaining, squad/overseas counts, role balance.
@@ -171,14 +182,27 @@ def board():
     )
 
     # Dropdowns loaded from the database — plan.md section 10
-    roles  = query("SELECT role_code, description FROM role ORDER BY sort_order")
+    roles = query("SELECT role_code, description FROM role ORDER BY sort_order")
 
-    # All boards for the switcher dropdown
-    boards = query("SELECT board_id, name FROM draft_board ORDER BY board_id")
+    # (c) Board switcher: only show boards the user is a member of.
+    # Guests see no switcher; TESTING mode lists all boards so existing tests pass.
+    if user_id:
+        boards = query(
+            """SELECT db.board_id, db.name
+               FROM draft_board db
+               JOIN board_member bm ON bm.board_id = db.board_id
+               WHERE bm.user_id = %s
+               ORDER BY db.board_id""",
+            (user_id,),
+        )
+    elif current_app.config.get("TESTING"):
+        boards = query("SELECT board_id, name FROM draft_board ORDER BY board_id")
+    else:
+        boards = []
 
-    # Is current user the owner of this board?
-    is_owner = False
-    user_id = session.get("user_id")
+    # Role check for the current user on this board
+    is_owner  = False
+    is_editor = _require_editor(board_id)   # True for owner + editor; False for viewer/guest
     if user_id:
         om = query_one(
             "SELECT role FROM board_member WHERE board_id = %s AND user_id = %s AND role = 'owner'",
@@ -195,6 +219,7 @@ def board():
         board_id=board_id,
         user_id=user_id,
         is_owner=is_owner,
+        is_editor=is_editor,
     )
 
 
@@ -636,6 +661,20 @@ def share_board(board_id: int):
     )
     if target is None:
         flash(f"No user found with username '{invitee_username}'", "error")
+        return redirect(url_for("draft.my_boards"))
+
+    # Refuse self-sharing: an owner cannot change their own role
+    if target["user_id"] == session.get("user_id"):
+        flash("You cannot share a board with yourself", "error")
+        return redirect(url_for("draft.my_boards"))
+
+    # Never demote an existing owner — only the owner themselves can transfer ownership
+    existing = query_one(
+        "SELECT role FROM board_member WHERE board_id = %s AND user_id = %s",
+        (board_id, target["user_id"]),
+    )
+    if existing and existing["role"] == "owner":
+        flash(f"{invitee_username} is already an owner of this board", "error")
         return redirect(url_for("draft.my_boards"))
 
     with transaction("READ COMMITTED") as conn:

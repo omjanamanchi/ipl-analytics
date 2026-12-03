@@ -1,5 +1,7 @@
 """IPL Analytics - Flask application factory."""
-from flask import Flask, session
+import os
+
+from flask import Flask, render_template, session
 from flask_wtf.csrf import CSRFProtect
 
 from . import db
@@ -13,6 +15,18 @@ def create_app(conninfo: str | None = None) -> Flask:
     app.config["SECRET_KEY"] = flask_secret_key()
     db.init_pool(conninfo or database_conninfo())
     csrf.init_app(app)
+
+    # Production hardening: when running on App Engine (GAE_ENV is set by the runtime)
+    # lock down cookies and disable the debug page so tracebacks never reach the user.
+    if os.environ.get("GAE_ENV"):
+        app.config["SESSION_COOKIE_SECURE"]   = True
+        app.config["SESSION_COOKIE_HTTPONLY"] = True
+        app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+        app.config["DEBUG"] = False
+
+        @app.errorhandler(500)
+        def internal_error(exc):
+            return render_template("errors/500.html"), 500
 
     from .routes import bp as core_bp
     app.register_blueprint(core_bp)

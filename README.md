@@ -453,12 +453,45 @@ plan.md    design document and build plan        CLAUDE.md   coding rules for Cl
 - The 27 players who debuted in 2025–26 have their country assumed to be India, no bowling style, and a role inferred from how they played.
 - 2027 auction rules are assumed to equal 2026's until announced.
 - The computed MVP total differs slightly from published figures in some seasons (e.g. 2026). Runs, fours and sixes match exactly.
-- Read-only users (guests and viewers) still see the add and edit controls; the server rejects their changes.
-- Automated tests bypass authentication; permission checks are covered by the manual checklist.
 
 ---
 
-## 15. Data sources and licences
+## 15. Automatic updates
+
+### Schema migrations
+Migration SQL files live in `db/migrations/NNN_description.sql`. The runner applies them in order, each in its own transaction, and records applied files in a `schema_migrations` table.
+
+```bash
+python -m etl.migrate                    # local
+python -m etl.migrate --database-url ... # production (via Cloud SQL Auth Proxy)
+```
+
+Migrations are applied automatically before every App Engine deploy in the CI/CD workflow.
+
+### Incremental data refresh
+`etl/load_cricsheet.py --incremental`:
+- Downloads the latest Cricsheet IPL JSON.
+- Inserts only new matches and players (one transaction per match); never touches or resets existing rows.
+- Recomputes contracts, champions and awards with upserts.
+- Runs `REFRESH MATERIALIZED VIEW CONCURRENTLY` so the app stays queryable throughout.
+- Idempotent: a second run with no new matches inserts 0 rows and exits cleanly.
+
+```bash
+python -m etl.load_cricsheet --incremental   # test locally twice
+```
+
+### CI/CD (`.github/workflows/`)
+
+| Workflow | Trigger | Steps |
+|---|---|---|
+| `deploy.yml` | Push to `main` | Tests against Postgres service container → apply migrations via Auth Proxy → `gcloud app deploy` |
+| `refresh-data.yml` | Weekly (Sunday 02:00 UTC) + manual | Download Cricsheet → incremental load against Cloud SQL |
+
+Authentication uses Workload Identity Federation (no JSON keys stored in GitHub). Run `bash deploy/ci_setup.sh` once to create the pool, provider and service account, and follow its printed instructions to set GitHub secrets/variables.
+
+---
+
+## 16. Data sources and licences
 - **Ball-by-ball data:** [Cricsheet](https://cricsheet.org), [Open Data Commons Attribution License](https://cricsheet.org/licensing/). Fallback mirror: [ritesh-ojha/IPL-DATASET](https://github.com/ritesh-ojha/IPL-DATASET).
 - **Player metadata:** `player_meta` from the [cricketdata](https://github.com/robjhyndman/cricketdata) R package (GPL-3), sourced from ESPNcricinfo.
 - **2026 squads and salaries:** compiled from Wikipedia, *List of 2026 Indian Premier League personnel changes* (CC BY-SA).
@@ -504,3 +537,4 @@ _Required by the course AI policy and discussed in the Stage 3 demo._
 | 2026-11-10 | Claude Code | Built the Scouting Report blueprint (Phase 3): all filters from DB, SORT_COLUMNS whitelist, REPEATABLE READ snapshot, before/after demo, 18 new tests | Ran 41 tests (all passed); performed the before/after demo manually |
 | 2026-11-10 | Claude Code | UI redesign, player search and profiles, user accounts (sign-up, email login, lockout, guest mode, shared boards), 11 new tests | Ran 52 tests (all passed); tested sign-up, guest, sharing and lockout in the browser |
 | 2026-11-10 | Claude | Rewrote README.md (structure, schema reference, testing checklist) | Checked the schema section against the live database (`information_schema`) and ran every checklist step |
+| 2026-12-02 | Claude Code | Stage 3 fixes: validated bowling_type against DB, self-share protection, board switcher scoped to user boards, is_editor flag hides controls, no-boards prompt, DEMO_USER_PASSWORD sys.exit, scout DROP TABLE, board_member index, production cookie settings + 500 error page, push_db.sh Docker fallback + data scrubbing; Phase 2: docs/explain_demo.sql, tests/concurrency_demo.py; Phase 4: etl/migrate.py, --incremental loader, CI/CD workflows, deploy/ci_setup.sh | Ran full test suite (all passed); reviewed every SQL statement and permission check |

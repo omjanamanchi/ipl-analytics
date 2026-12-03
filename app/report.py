@@ -147,9 +147,13 @@ def scouting():
     if nationality not in (None, "Indian", "Overseas"):
         nationality = None
 
-    # bowling_type is NOT sanitised to None on unknown values: an unknown string
-    # returns 0 rows via psycopg parameterisation (the security demo in section 11).
-    bowling_type = a.get("bowling_type", "").strip() or None
+    # Validate bowling_type against the DB-loaded list; fall back to None for any
+    # unknown value (including injection strings).  The security proof is in
+    # TestSQLInjection.test_bowling_type_injection_direct_sql, which passes the
+    # injection string straight to the report SQL as a psycopg parameter and
+    # confirms it returns 0 rows without errors.
+    bowling_type_raw = a.get("bowling_type", "").strip() or None
+    bowling_type = bowling_type_raw if bowling_type_raw in set(all_bowling_types) else None
 
     age_min   = _int_or_none(a.get("age_min"))
     age_max   = _int_or_none(a.get("age_max"))

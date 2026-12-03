@@ -7,6 +7,7 @@
 DROP MATERIALIZED VIEW IF EXISTS mv_player_phase_stats  CASCADE;
 DROP MATERIALIZED VIEW IF EXISTS mv_player_season_stats CASCADE;
 DROP TABLE IF EXISTS draft_pick, board_member, draft_board, app_user,
+                     scout,                            -- legacy table from before app_user was added
                      season_award, award,
                      dismissal_fielder, dismissal, delivery, innings,
                      match_player, match, contract, player,

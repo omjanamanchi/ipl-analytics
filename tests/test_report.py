@@ -129,19 +129,61 @@ class TestSortWhitelist:
 class TestSQLInjection:
     BASE = "season_from=2024&season_to=2026&min_balls=1"
 
-    def test_bowling_type_injection_returns_zero_rows(self, client):
-        """Security demo (plan.md § 11): passing an injection string as bowling_type.
-
-        psycopg sends the value as a parameter (not embedded SQL).
-        PostgreSQL compares it literally against bowling_type; no row matches.
-        Returns 0 rows instead of every player — the page shows the empty state.
-        """
+    def test_bowling_type_injection_route_safe(self, client):
+        """The route sanitises bowling_type against the DB list; an injection string
+        is treated as 'no filter' (None) and returns the full result set, not an error."""
         # URL-encoded form of: Pace' OR '1'='1
         resp = client.get(
             f"/report?{self.BASE}&bowling_type=Pace%27+OR+%271%27%3D%271"
         )
         assert resp.status_code == 200
-        assert b"No players match" in resp.data
+        assert b"psycopg" not in resp.data
+        assert b"syntax error" not in resp.data.lower()
+
+    def test_bowling_type_injection_direct_sql(self, conn):
+        """Security demo (plan.md § 11): passing the injection string *directly* to the
+        report SQL as a psycopg parameter.
+
+        psycopg sends SQL text and values on separate channels — the injection string is
+        compared literally to bowling_type and matches no row.  Returns 0 rows, no error,
+        and leaves the player table intact.
+        """
+        from app.report import REPORT_SQL
+
+        sql = REPORT_SQL + " ORDER BY player LIMIT 200"
+
+        all_phases = conn.execute(
+            "SELECT DISTINCT phase FROM mv_player_phase_stats"
+        ).fetchall()
+        all_role_codes = conn.execute("SELECT role_code FROM role").fetchall()
+        board_id = conn.execute(
+            "SELECT board_id FROM draft_board ORDER BY board_id LIMIT 1"
+        ).fetchone()["board_id"]
+
+        params = {
+            "season_from":     2024,
+            "season_to":       2026,
+            "phases":          [r["phase"] for r in all_phases],
+            "roles":           [r["role_code"] for r in all_role_codes],
+            "team_id":         None,
+            "nationality":     None,
+            "bowling_type":    "Pace' OR '1'='1",   # injection string passed as a parameter
+            "age_min":         None,
+            "age_max":         None,
+            "price_min":       None,
+            "price_max":       None,
+            "min_balls":       1,
+            "board_id":        board_id,
+            "hide_on_board":   False,
+            "contract_season": 2026,
+        }
+        rows = conn.execute(sql, params).fetchall()
+        assert len(rows) == 0, (
+            "SQL injection not blocked: query returned rows when it should return 0"
+        )
+        # Confirm the table is intact
+        count = conn.execute("SELECT COUNT(*) AS n FROM player").fetchone()["n"]
+        assert count > 100, "player table was affected"
 
     def test_injection_in_team_id_is_safe(self, client):
         """A non-integer team_id is coerced to None (no team filter), not SQL."""
