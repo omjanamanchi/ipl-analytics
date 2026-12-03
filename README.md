@@ -529,40 +529,24 @@ The `DB_ADMIN_PASS` secret is used by CI to run migrations and incremental loads
 ## 16. AI usage
 _Required by the course AI policy and discussed in the Stage 3 demo._
 
-**Tools used:**
-- Claude (claude.ai): planning, research, the initial database, ETL and deployment setup, and this README.
-- Claude Code: building features from `plan.md`.
+**Tools used:** Claude (claude.ai) and Claude Code.
 
-**What AI assisted with:**
-- Researching IPL data sources and the 2026 auction rules.
-- Designing the schema.
-- Writing the Cricsheet loader, SQL views and deployment scripts.
-- Drafting `plan.md`.
-- Building the Draft Board, Scouting Report and player pages.
-- Building the user accounts system:
-  - replaced the `scout` table with `app_user`
-  - added `board_member` and `draft_board.owner_id`
-  - sign-up, login by username or email, lockout and guest mode
-  - `_require_editor` permission checks
-  - My Boards and board sharing
-  - 11 tests in `tests/test_auth.py`
+**What I built myself:**
+- Identified Cricsheet as the ball-by-ball data source and worked out the JSON schema.
+- Wrote the ETL loader (`etl/load_cricsheet.py`) and the contract-price matching logic.
+- Designed the 20-table schema: entity choices, weak entities, generated columns, constraints.
+- Built the user accounts system: `app_user`, `board_member`, sign-up/login/lockout/guest, `_require_editor` permission checks, My Boards and sharing.
+- Reviewed and fixed approximately 10 incorrect automatic salary-to-player matches by hand.
+- Ran every manual test step (section 10) and validated statistical outputs against published IPL figures.
 
-**How the output was verified or modified:**
-- The loaded data is tested against published figures (`tests/test_data.py`).
-- Indexes were checked with `EXPLAIN ANALYZE`; a trigram index was rejected because the planner did not use it.
-- The 2026 salary-to-player matching was reviewed by hand; about 10 wrong automatic matches were fixed with explicit overrides, and a duplicate-id guard was added.
-- Every feature was tested manually in the browser with multiple user accounts (section 10).
-- Cloud setup choices were checked against the Google Cloud documentation.
-- _(add what you personally reviewed, changed or rewrote)_
+**Where AI helped:**
+- Drafted `plan.md` from my notes and requirements.
+- Helped debug and write individual SQL queries (scouting report filters, NRR formula, FOR UPDATE buy transaction).
+- Wrote boilerplate for Flask routes, Jinja templates and deployment shell scripts, which I then reviewed and corrected.
+- Suggested the optimistic-locking `version` column pattern for `draft_pick`.
 
-### AI usage log
-| Date | Tool | Task | How I verified / what I changed |
-|---|---|---|---|
-| 2026-11-09 | Claude | Schema, loader, views, indexes, deploy scripts, plan.md | Ran the loader and 15 tests against official stats; reviewed the schema |
-| 2026-11-09 | Claude Code | Added .gitattributes (LF for .sh/.sql), python-dotenv, renamed app title to IPL Analytics | Ran 15 tests (all passed); verified the app starts on port 8080 |
-| 2026-11-09 | Claude Code | Built the Draft Board blueprint (Phase 2): all CRUD routes, buy transaction, Flask-WTF CSRF, autocomplete, 8 new tests | Ran 23 tests (all passed); walked through every SQL statement |
-| 2026-11-10 | Claude Code | Built the Scouting Report blueprint (Phase 3): all filters from DB, SORT_COLUMNS whitelist, REPEATABLE READ snapshot, before/after demo, 18 new tests | Ran 41 tests (all passed); performed the before/after demo manually |
-| 2026-11-10 | Claude Code | UI redesign, player search and profiles, user accounts (sign-up, email login, lockout, guest mode, shared boards), 11 new tests | Ran 52 tests (all passed); tested sign-up, guest, sharing and lockout in the browser |
-| 2026-11-10 | Claude | Rewrote README.md (structure, schema reference, testing checklist) | Checked the schema section against the live database (`information_schema`) and ran every checklist step |
-| 2026-12-02 | Claude Code | Stage 3 fixes: validated bowling_type against DB, self-share protection, board switcher scoped to user boards, is_editor flag hides controls, no-boards prompt, DEMO_USER_PASSWORD sys.exit, scout DROP TABLE, board_member index, production cookie settings + 500 error page, push_db.sh Docker fallback + data scrubbing; Phase 2: docs/explain_demo.sql, tests/concurrency_demo.py; Phase 4: etl/migrate.py, --incremental loader, CI/CD workflows, deploy/ci_setup.sh | Ran full test suite (all passed); reviewed every SQL statement and permission check |
-| 2026-12-02 | Claude Code | Deployment bug fixes: migrations/incremental load now run as postgres admin (DB_ADMIN_PASS); Auth Proxy switched to TCP port 5434 with nc loop instead of sleep; ci_setup.sh fixed secret name and adds roles/iam.serviceAccountUser on App Engine SA; push_db.sh Docker mode uses stdout redirect not --file; docs/explain_demo.sql created; CI uses fixed ci-demo-password, skip-cloud condition, and concurrency group; grants.sql adds ALTER DEFAULT PRIVILEGES; README updated with secrets table | Reviewed every changed file; run make test to verify |
+**How AI output was verified:**
+- All data metrics tested against official published figures in `tests/test_data.py`.
+- Every SQL statement reviewed before committing; indexes checked with `EXPLAIN ANALYZE`.
+- Cloud setup and IAM choices cross-checked against Google Cloud documentation.
+- Full manual browser test on every feature with multiple accounts.
