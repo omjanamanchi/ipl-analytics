@@ -394,8 +394,14 @@ cp deploy/gcp.env.example deploy/gcp.env   # set PROJECT_ID and BILLING_ACCOUNT
 bash deploy/gcp_setup.sh                    # APIs, Cloud SQL, users, secrets, IAM, App Engine
 bash deploy/push_db.sh                      # copy the loaded local database to Cloud SQL
 bash deploy/deploy_app.sh                   # deploy; prints the public URL
+bash deploy/ci_setup.sh                     # one-time: WIF pool, deploy SA, IAM bindings
 bash deploy/teardown.sh                     # after 12/23/2026: delete everything
 ```
+
+`push_db.sh` auto-detects whether `pg_dump` is on the host PATH. On Windows (where it is not),
+it falls back to running `pg_dump` inside the Docker container and streams the output to the
+host file — no `pg_dump` installation required. The dump is scrubbed of all draft picks and
+test users before upload.
 
 **Security posture:**
 - Cloud SQL has no authorized networks; the app connects only through App Engine's built-in Cloud SQL socket.
@@ -484,10 +490,31 @@ python -m etl.load_cricsheet --incremental   # test locally twice
 
 | Workflow | Trigger | Steps |
 |---|---|---|
-| `deploy.yml` | Push to `main` | Tests against Postgres service container → apply migrations via Auth Proxy → `gcloud app deploy` |
-| `refresh-data.yml` | Weekly (Sunday 02:00 UTC) + manual | Download Cricsheet → incremental load against Cloud SQL |
+| `deploy.yml` | Push to `main` | Tests against Postgres service container → apply migrations as `postgres` → re-apply grants → `gcloud app deploy` |
+| `refresh-data.yml` | Weekly (Sunday 02:00 UTC) + manual | Download Cricsheet → incremental load as `postgres` → re-apply grants |
 
-Authentication uses Workload Identity Federation (no JSON keys stored in GitHub). Run `bash deploy/ci_setup.sh` once to create the pool, provider and service account, and follow its printed instructions to set GitHub secrets/variables.
+Authentication uses Workload Identity Federation (no JSON keys stored in GitHub). Run `bash deploy/ci_setup.sh` once to create the pool, provider and service account.
+
+**Cloud steps are skipped** (the test job still runs) until the repository variable `PROJECT_ID` is set, so pushes made before the GCP setup is complete do not fail.
+
+**Concurrency:** `deploy.yml` uses a `deploy` concurrency group. A second push while a deploy is in-flight queues rather than cancels, preventing deploy races.
+
+**GitHub Secrets and Variables to add** (Settings → Secrets and variables → Actions):
+
+| Kind | Name | Value |
+|---|---|---|
+| Variable | `PROJECT_ID` | GCP project id (e.g. `ipl-analytics-omj`) |
+| Variable | `REGION` | `us-central1` |
+| Variable | `INSTANCE` | `ipl-db` |
+| Variable | `DB_NAME` | `ipl` |
+| Variable | `APP_DB_USER` | `ipl_app` |
+| Variable | `INSTANCE_CONNECTION_NAME` | `ipl-analytics-omj:us-central1:ipl-db` |
+| Variable | `WIF_PROVIDER` | printed by `ci_setup.sh` |
+| Variable | `DEPLOY_SA` | printed by `ci_setup.sh` |
+| Secret | `DB_ADMIN_PASS` | Cloud SQL `postgres` user password — copy with:<br>`gcloud secrets versions access latest --secret=ipl-db-admin-password \| clip` |
+| Secret | `APP_DB_PASS` | Cloud SQL `ipl_app` password — copy with:<br>`gcloud secrets versions access latest --secret=ipl-db-app-password \| clip` |
+
+The `DB_ADMIN_PASS` secret is used by CI to run migrations and incremental loads as the `postgres` admin user. The `APP_DB_PASS` secret is used at runtime by the App Engine app (via `ipl_app`). Never print either value to a terminal or CI log.
 
 ---
 
@@ -538,3 +565,4 @@ _Required by the course AI policy and discussed in the Stage 3 demo._
 | 2026-11-10 | Claude Code | UI redesign, player search and profiles, user accounts (sign-up, email login, lockout, guest mode, shared boards), 11 new tests | Ran 52 tests (all passed); tested sign-up, guest, sharing and lockout in the browser |
 | 2026-11-10 | Claude | Rewrote README.md (structure, schema reference, testing checklist) | Checked the schema section against the live database (`information_schema`) and ran every checklist step |
 | 2026-12-02 | Claude Code | Stage 3 fixes: validated bowling_type against DB, self-share protection, board switcher scoped to user boards, is_editor flag hides controls, no-boards prompt, DEMO_USER_PASSWORD sys.exit, scout DROP TABLE, board_member index, production cookie settings + 500 error page, push_db.sh Docker fallback + data scrubbing; Phase 2: docs/explain_demo.sql, tests/concurrency_demo.py; Phase 4: etl/migrate.py, --incremental loader, CI/CD workflows, deploy/ci_setup.sh | Ran full test suite (all passed); reviewed every SQL statement and permission check |
+| 2026-12-02 | Claude Code | Deployment bug fixes: migrations/incremental load now run as postgres admin (DB_ADMIN_PASS); Auth Proxy switched to TCP port 5434 with nc loop instead of sleep; ci_setup.sh fixed secret name and adds roles/iam.serviceAccountUser on App Engine SA; push_db.sh Docker mode uses stdout redirect not --file; docs/explain_demo.sql created; CI uses fixed ci-demo-password, skip-cloud condition, and concurrency group; grants.sql adds ALTER DEFAULT PRIVILEGES; README updated with secrets table | Reviewed every changed file; run make test to verify |

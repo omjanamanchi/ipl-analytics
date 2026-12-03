@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
 
+# Prevent two deploys from running at the same time.  A second push while a
+# deploy is in-flight queues rather than cancels, so no deploy is ever lost.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
 jobs:
   test-and-deploy:
     runs-on: ubuntu-latest
@@ -50,7 +56,9 @@ jobs:
         run: python -m etl.load_cricsheet --reset
         env:
           DATABASE_URL:       postgresql://ipl:ipl_local_dev@localhost:5433/ipl
-          DEMO_USER_PASSWORD: ${{ secrets.DEMO_USER_PASSWORD }}
+          # Fixed throwaway value: safe for a public CI log; the demo account is
+          # only used in tests and is never deployed to production via this job.
+          DEMO_USER_PASSWORD: ci-demo-password
           BOARD_FRANCHISE:    RCB
 
       # ── run tests ─────────────────────────────────────────────────────────
@@ -60,34 +68,56 @@ jobs:
           DATABASE_URL:    postgresql://ipl:ipl_local_dev@localhost:5433/ipl
           FLASK_SECRET_KEY: ci-testing-secret
 
-      # ── authenticate to Google Cloud via Workload Identity Federation ─────
+      # ── cloud steps — skipped if PROJECT_ID is not configured yet ─────────
+      # Set the repository variable PROJECT_ID (Settings → Secrets and variables
+      # → Actions → Variables) to enable the cloud steps.  Pushes made before
+      # the GCP / WIF setup is done will pass the test job and skip the rest.
+
       - id: auth
         name: Authenticate to Google Cloud
+        if: vars.PROJECT_ID != ''
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account:            ${{ vars.DEPLOY_SA }}
 
-      - name: Set up Cloud SQL Auth Proxy
+      - name: Set up gcloud CLI
+        if: vars.PROJECT_ID != ''
         uses: google-github-actions/setup-gcloud@v2
 
-      - name: Start Cloud SQL Auth Proxy
+      - name: Start Cloud SQL Auth Proxy (TCP)
+        if: vars.PROJECT_ID != ''
         run: |
           curl -sLo cloud-sql-proxy \
             "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.12.0/cloud-sql-proxy.linux.amd64"
           chmod +x cloud-sql-proxy
-          ./cloud-sql-proxy --unix-socket /cloudsql "${{ vars.INSTANCE_CONNECTION_NAME }}" &
-          sleep 5
+          # GitHub runners cannot create /cloudsql — use TCP on port 5434 instead.
+          ./cloud-sql-proxy --port 5434 "${{ vars.INSTANCE_CONNECTION_NAME }}" &
+          # Poll until the port is accepting connections (not a fixed sleep).
+          until nc -z 127.0.0.1 5434; do sleep 1; done
+          echo "Cloud SQL Auth Proxy is ready on 127.0.0.1:5434"
 
-      # ── apply pending migrations to Cloud SQL ─────────────────────────────
+      # ── apply pending migrations to Cloud SQL (runs as postgres) ─────────
       - name: Apply migrations
+        if: vars.PROJECT_ID != ''
         run: python -m etl.migrate
         env:
-          DATABASE_URL: >-
-            postgresql://${{ vars.APP_DB_USER }}:${{ secrets.APP_DB_PASS }}@localhost/${{ vars.DB_NAME }}?host=/cloudsql
+          # Admin user: can CREATE TABLE, CREATE INDEX, INSERT match data,
+          # REFRESH MATERIALIZED VIEW — everything ipl_app cannot do.
+          DATABASE_URL: postgresql://postgres@127.0.0.1:5434/${{ vars.DB_NAME }}
+          PGPASSWORD:   ${{ secrets.DB_ADMIN_PASS }}
+
+      # Re-apply grants so ipl_app can read any table added by a migration.
+      - name: Re-apply grants
+        if: vars.PROJECT_ID != ''
+        run: |
+          PGPASSWORD="${{ secrets.DB_ADMIN_PASS }}" \
+            psql -h 127.0.0.1 -p 5434 -U postgres -d "${{ vars.DB_NAME }}" \
+            -f db/grants.sql
 
       # ── deploy to App Engine ──────────────────────────────────────────────
       - name: Render app.yaml
+        if: vars.PROJECT_ID != ''
         run: |
           python -c '
           import os, sys
@@ -102,4 +132,5 @@ jobs:
           INSTANCE_CONNECTION_NAME: ${{ vars.INSTANCE_CONNECTION_NAME }}
 
       - name: Deploy to App Engine
+        if: vars.PROJECT_ID != ''
         run: gcloud app deploy app.yaml --project="${{ vars.PROJECT_ID }}" --quiet

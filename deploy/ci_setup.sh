@@ -10,8 +10,8 @@
 # (Settings → Secrets and variables → Actions):
 #
 #   SECRETS (keep these out of logs):
-#     DEMO_USER_PASSWORD   — the demo account password (same as local .env)
-#     APP_DB_PASS          — Cloud SQL password for ipl_app (from Secret Manager)
+#     DB_ADMIN_PASS        — Cloud SQL admin password (postgres user) — copy command printed below
+#     APP_DB_PASS          — Cloud SQL password for ipl_app — copy command printed below
 #
 #   VARIABLES (can be visible):
 #     PROJECT_ID           — your GCP project id
@@ -31,6 +31,7 @@ POOL_ID="github-actions-pool"
 PROVIDER_ID="github-provider"
 SA_NAME="github-deploy-sa"
 SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+APP_ENGINE_SA="${PROJECT_ID}@appspot.gserviceaccount.com"
 
 gcloud config set project "$PROJECT_ID"
 
@@ -62,27 +63,34 @@ gcloud iam service-accounts create "$SA_NAME" \
   --display-name="GitHub Actions deploy SA" \
   2>/dev/null || echo "  (already exists)"
 
-# ── 4. IAM roles (least privilege) ───────────────────────────────────────────
+# ── 4. IAM roles (least privilege for gcloud app deploy) ─────────────────────
 echo "== Granting IAM roles"
-# App Engine deploy
+# App Engine: create new versions
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/appengine.deployer" --condition=None --quiet
+# App Engine: migrate traffic to the new version (--promote, the default)
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/appengine.serviceAdmin" --condition=None --quiet
-# Cloud Build (App Engine deploy triggers a build)
+# Cloud Build: App Engine deploy triggers a build internally
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/cloudbuild.builds.builder" --condition=None --quiet
-# Cloud SQL — migrations via Auth Proxy
+# Cloud SQL: connect through the Auth Proxy
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/cloudsql.client" --condition=None --quiet
-# Storage — App Engine staging bucket
+# Cloud Storage: App Engine staging bucket (required by gcloud app deploy)
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/storage.admin" --condition=None --quiet
+# IAM: act as the App Engine default SA when deploying
+# (required by google-github-actions/deploy-appengine)
+gcloud iam service-accounts add-iam-policy-binding "${APP_ENGINE_SA}" \
+  --member="serviceAccount:${SA_EMAIL}" \
+  --role="roles/iam.serviceAccountUser" \
+  --condition=None --quiet
 
 # ── 5. Allow GitHub to impersonate the SA ────────────────────────────────────
 echo "== Binding Workload Identity to service account"
@@ -95,15 +103,22 @@ gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" \
 echo ""
 echo "== Add these to GitHub Secrets/Variables (Settings → Secrets and variables → Actions):"
 echo ""
-echo "  VARIABLE WIF_PROVIDER    = ${PROVIDER_RESOURCE}"
-echo "  VARIABLE DEPLOY_SA       = ${SA_EMAIL}"
-echo "  VARIABLE PROJECT_ID      = ${PROJECT_ID}"
-echo "  VARIABLE REGION          = ${REGION}"
-echo "  VARIABLE INSTANCE        = ${INSTANCE}"
-echo "  VARIABLE DB_NAME         = ${DB_NAME:-ipl}"
-echo "  VARIABLE APP_DB_USER     = ${APP_DB_USER:-ipl_app}"
+echo "  VARIABLE WIF_PROVIDER             = ${PROVIDER_RESOURCE}"
+echo "  VARIABLE DEPLOY_SA                = ${SA_EMAIL}"
+echo "  VARIABLE PROJECT_ID               = ${PROJECT_ID}"
+echo "  VARIABLE REGION                   = ${REGION}"
+echo "  VARIABLE INSTANCE                 = ${INSTANCE}"
+echo "  VARIABLE DB_NAME                  = ${DB_NAME:-ipl}"
+echo "  VARIABLE APP_DB_USER              = ${APP_DB_USER:-ipl_app}"
 echo "  VARIABLE INSTANCE_CONNECTION_NAME = ${PROJECT_ID}:${REGION}:${INSTANCE}"
 echo ""
-echo "  SECRET DEMO_USER_PASSWORD = (your DEMO_USER_PASSWORD from .env)"
-APP_DB_PASS="$(gcloud secrets versions access latest --secret=ipl-db-pass 2>/dev/null || echo '<retrieve from Secret Manager: ipl-db-pass>')"
-echo "  SECRET APP_DB_PASS        = ${APP_DB_PASS}"
+echo "  Copy the SECRET values to the clipboard with these commands (run each one, then paste):"
+echo ""
+echo "    SECRET DB_ADMIN_PASS  (admin/postgres password):"
+echo "      gcloud secrets versions access latest --secret=ipl-db-admin-password | clip"
+echo ""
+echo "    SECRET APP_DB_PASS  (ipl_app password):"
+echo "      gcloud secrets versions access latest --secret=ipl-db-app-password | clip"
+echo ""
+echo "  Note: never print secret values in a terminal — the clip command sends them directly"
+echo "  to the clipboard without displaying them."

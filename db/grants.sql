@@ -26,3 +26,10 @@ GRANT INSERT, UPDATE, DELETE ON draft_pick, draft_board, app_user, board_member 
 GRANT USAGE, SELECT ON SEQUENCE draft_pick_pick_id_seq,
                                 draft_board_board_id_seq,
                                 app_user_user_id_seq TO ipl_app;
+
+-- Auto-grant SELECT on any table or view created in the future by postgres (e.g. from
+-- a migration).  Run as the admin user (postgres) so the FOR ROLE clause is effective.
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+  GRANT SELECT ON TABLES TO ipl_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO ipl_app;
