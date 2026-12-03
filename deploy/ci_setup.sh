@@ -32,6 +32,7 @@ PROVIDER_ID="github-provider"
 SA_NAME="github-deploy-sa"
 SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 APP_ENGINE_SA="${PROJECT_ID}@appspot.gserviceaccount.com"
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
 
 gcloud config set project "$PROJECT_ID"
 
@@ -43,7 +44,7 @@ gcloud iam workload-identity-pools create "$POOL_ID" \
   --description="Allows GitHub Actions to authenticate without JSON keys" \
   2>/dev/null || echo "  (already exists)"
 
-POOL_NAME="projects/${PROJECT_ID}/locations/global/workloadIdentityPools/${POOL_ID}"
+POOL_NAME="projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${POOL_ID}"
 
 # ── 2. OIDC provider ──────────────────────────────────────────────────────────
 echo "== Creating OIDC provider"
