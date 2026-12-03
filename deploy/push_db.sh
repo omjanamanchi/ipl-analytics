@@ -49,6 +49,7 @@ echo "== Scrubbing demo data from dump"
 cat >> "$DUMP" <<'EOSQL'
 
 -- Scrub demo data ---------------------------------------------------------
+SET search_path = public;
 DELETE FROM draft_pick;
 DELETE FROM draft_board WHERE owner_id NOT IN (SELECT user_id FROM app_user WHERE username = 'om');
 DELETE FROM board_member WHERE user_id NOT IN (SELECT user_id FROM app_user WHERE username = 'om');
