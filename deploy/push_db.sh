@@ -50,6 +50,7 @@ cat >> "$DUMP" <<'EOSQL'
 
 -- Scrub demo data ---------------------------------------------------------
 DELETE FROM draft_pick;
+DELETE FROM draft_board WHERE owner_id NOT IN (SELECT user_id FROM app_user WHERE username = 'om');
 DELETE FROM board_member WHERE user_id NOT IN (SELECT user_id FROM app_user WHERE username = 'om');
 DELETE FROM app_user WHERE username <> 'om';
 UPDATE app_user SET failed_logins = 0, locked_until = NULL;
