@@ -50,7 +50,7 @@ overseas fees.
 | **Scouting Report** (Requirement 2) | `/report` | Filter all players by season range, phase, role, team, nationality, bowling type, age, salary and sample size. Sortable metrics, summary cards and live board status. | Everyone |
 | **Player Search** | `/players` | Search all 816 players by name. | Everyone |
 | **Player Profile** | `/players/<id>` | Bio, 2026 contract, board status, career totals, phase splits, season-by-season statistics. | Everyone |
-| **Health check** | `/healthz` | Returns `{"status": "ok"}` when the database is reachable. | Monitoring |
+| **Health check** | `/health` | Returns `{"status": "ok"}` when the database is reachable. | Monitoring |
 
 ---
 
@@ -58,7 +58,7 @@ overseas fees.
 
 ```
 Browser ──HTTPS──▶ Flask (gunicorn)                      PostgreSQL 16
-                    ├─ app/routes.py   home, /healthz      ├─ reference tables
+                    ├─ app/routes.py   home, /health      ├─ reference tables
                     ├─ app/auth.py     accounts, guests    ├─ match facts (296k balls)
                     ├─ app/draft.py    Requirement 1  ───▶ ├─ application tables
                     ├─ app/report.py   Requirement 2       ├─ views + materialized views
@@ -421,7 +421,7 @@ app/
   __init__.py          application factory, blueprints, CSRF, template context
   config.py            local vs Cloud SQL / Secret Manager configuration
   db.py                connection pool, query helpers, transaction(isolation=…)
-  routes.py            home page, /healthz
+  routes.py            home page, /health
   auth.py              sign-up, login, lockout, guest mode, logout
   draft.py             Draft Board, My Boards, sharing, Buy transaction   (Requirement 1)
   report.py            Scouting Report                                    (Requirement 2)

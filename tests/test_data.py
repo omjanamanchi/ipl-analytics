@@ -55,4 +55,4 @@ def test_2026_salaries_within_purse(conn):
 def test_home_page(client):
     r = client.get("/")
     assert r.status_code == 200 and b"deliveries" in r.data
-    assert client.get("/healthz").json == {"status": "ok"}
+    assert client.get("/health").json == {"status": "ok"}

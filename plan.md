@@ -55,7 +55,7 @@ A franchise analyst's tool for the **IPL 2027 auction**:
 | Schema, reference data, views, indexes, grants | ✅ done (`db/`) |
 | Cricsheet loader (1,243 matches, 295,732 balls, 2008–2026) | ✅ done, tested |
 | Player bios (789 players) + 2026 salaries (226 players) | ✅ done |
-| Flask skeleton, DB pool, transaction helper, home page, `/healthz` | ✅ done |
+| Flask skeleton, DB pool, transaction helper, home page, `/health` | ✅ done |
 | Scouting Report SQL (`app/queries/scouting_report.sql`) | ✅ written + tested |
 | Google Cloud scripts (`deploy/`) | ✅ written; run them yourself (section 14) |
 | Draft Board UI + routes (Req 1) | ⬜ Phase 2 |
@@ -93,7 +93,7 @@ app/
   __init__.py          create_app(), registers blueprints
   config.py            local DATABASE_URL vs Cloud SQL + Secret Manager
   db.py                pool, query(), query_one(), transaction(isolation=...)
-  routes.py            home page, /healthz
+  routes.py            home page, /health
   draft.py             ⬜ Phase 2 - Draft Board blueprint
   report.py            ⬜ Phase 3 - Scouting Report blueprint
   queries/scouting_report.sql   ✅ the report query
@@ -640,7 +640,7 @@ mostly free-tier. New Google Cloud accounts get a $300 credit. **Do not** use th
 4. `make load && make deploy-db`. This dumps the local DB, imports it into Cloud SQL, applies grants
    and deletes the dump.
 5. `make deploy-app`. It prints `https://<project>.uc.r.appspot.com`.
-6. Check: `/healthz` returns `{"status":"ok"}`; the home page shows 1,243 matches; add/edit/delete a
+6. Check: `/health` returns `{"status":"ok"}`; the home page shows 1,243 matches; add/edit/delete a
    pick and see the report change.
 
 **Security checklist (FAQ #3 warns about hacked databases):**

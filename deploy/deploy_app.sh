@@ -9,4 +9,4 @@ export PROJECT_ID REGION INSTANCE DB_NAME APP_DB_USER
 gcloud app deploy app.yaml --project="$PROJECT_ID" --quiet
 echo
 echo "Live at: $(gcloud app describe --project="$PROJECT_ID" --format='value(defaultHostname)' | sed 's|^|https://|')"
-echo "Health:  curl \$URL/healthz"
+echo "Health:  curl \$URL/health"

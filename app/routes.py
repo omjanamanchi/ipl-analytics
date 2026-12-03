@@ -31,7 +31,7 @@ def home():
     return render_template("home.html", counts=counts, champions=champions, leaders=leaders)
 
 
-@bp.get("/healthz")
+@bp.get("/health")
 def healthz():
     row = query_one("SELECT 1 AS ok")
     return jsonify(status="ok" if row and row["ok"] == 1 else "error")
